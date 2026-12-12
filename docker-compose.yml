@@ -1,39 +1,21 @@
-# User Story Refinement and Acceptance Criteria Generator: this service and its own database.
-# Run it on its own with `docker compose up --build`, or as part of the whole
-# platform from AgilePlatform/docker-compose.yml.
-name: story-refinement
-
 services:
-  story-db:
+  postgres:
     image: postgres:17
+    container_name: synapse-postgres
     environment:
-      POSTGRES_DB: story_db
-      POSTGRES_USER: story_user
-      POSTGRES_PASSWORD: ${STORY_DB_PASSWORD:-story-local}
+      POSTGRES_DB: ${DB_NAME:-synapse_db}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-synapse-local}
     ports:
-      - "127.0.0.1:5442:5432"
+      - "${DB_PORT:-5442}:5432"
     volumes:
-      - story-db-data:/var/lib/postgresql/data
+      - synapse-db-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U story_user -d story_db"]
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
-      timeout: 3s
+      timeout: 5s
       retries: 10
 
-  story-api:
-    build: ./backend
-    environment:
-      DATABASE_URL: postgresql+psycopg://story_user:${STORY_DB_PASSWORD:-story-local}@story-db:5432/story_db
-      STORY_MODEL_PATH: models/story-refinement-model
-    ports:
-      - "127.0.0.1:8002:8002"
-    volumes:
-      - ./models/story-refinement-model:/service/models/story-refinement-model:ro
-    depends_on:
-      story-db:
-        condition: service_healthy
-
 volumes:
-  # Fixed name keeps the data whether this file runs alone or from AgilePlatform/docker-compose.yml.
-  story-db-data:
-    name: story-db-data
+  synapse-db-data:
+    name: synapse-db-data

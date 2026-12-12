@@ -44,7 +44,7 @@ Requires Python 3.12, Docker Desktop and Git. Run these in PowerShell from the r
 2. Start this component's database, then run the API with auto-reload:
 
    ```powershell
-   docker compose up -d story-db
+   docker compose up -d postgres
    cd backend
    ..\.venv\Scripts\uvicorn app.main:app --reload --port 8002
    ```
@@ -58,7 +58,7 @@ Requires Python 3.12, Docker Desktop and Git. Run these in PowerShell from the r
    ..\.venv\Scripts\ruff check .
    ```
 
-To run the service and its database together in Docker instead: `docker compose up --build`.
+This Compose configuration starts PostgreSQL; run the API from `backend/` as shown above.
 
 ### Database
 
@@ -67,11 +67,11 @@ This component has its own PostgreSQL database and account. No other component c
 | Setting | Local value |
 |---|---|
 | Host and port | `localhost:5442` |
-| Database | `story_db` |
-| User / password | `story_user` / `story-local` |
+| Database | `synapse_db` |
+| User / password | `postgres` / `synapse-local` |
 
 The backend owns additive refinement-storage tables managed by Alembic. Apply them only after
-confirming the live `story_db` catalog is free of those table names:
+confirming the live `synapse_db` catalog is free of those table names:
 
 ```powershell
 cd backend
@@ -84,10 +84,11 @@ alter existing tables or delete existing records. The migration intentionally st
 target table already exists outside Alembic so an existing database cannot be duplicated or
 silently overwritten.
 
-The database settings are read from `DATABASE_URL`; copy `backend/.env.example` to
-`backend/.env` and set the password through the environment rather than committing it.
-The default local Compose service uses `story_db` on `localhost:5442` and the API listens
-on `localhost:8002`. The current schema reuses the component-owned refinement history
+The database settings are read from `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and
+`DB_PASSWORD`; copy `backend/.env.example` to `backend/.env` for direct backend runs.
+The default local Compose service uses `synapse_db` on `localhost:5442` and the API listens
+on `localhost:8002`. PostgreSQL data is persisted in the named `synapse-db-data` volume.
+The current schema reuses the component-owned refinement history
 tables: `refinement_runs` and its candidates preserve every generated result, while
 `validated_requirements` stores the selectable source records. Dataset imports are never
 approved automatically:
