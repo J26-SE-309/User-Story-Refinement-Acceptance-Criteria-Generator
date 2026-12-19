@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     story_model_device: str = "auto"
     story_data_dir: str = "../../Datasets/story-refinement"
     story_model_path: str = "models/story-refinement-model"
+    ai_engine_url: str = "http://localhost:8005"
+    ai_engine_timeout_seconds: float = Field(default=180, gt=0, le=900)
 
     @field_validator("database_url")
     @classmethod

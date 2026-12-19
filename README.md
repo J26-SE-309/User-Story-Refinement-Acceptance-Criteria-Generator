@@ -88,6 +88,21 @@ The database settings are read from `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, 
 you need a separate backend configuration.
 The default local Compose service uses `synapse_db` on `localhost:5442` and the API listens
 on `localhost:8002`. PostgreSQL data is persisted in the named `synapse-db-data` volume.
+Docker Desktop stores the database files in that named volume, mounted inside the
+`synapse-postgres` container at `/var/lib/postgresql/data`; the database is not stored in
+the application source folders. To insert a linked demo workflow covering every existing
+database table, run this from `backend/`:
+
+```powershell
+..\.venv\Scripts\python -m scripts.seed_demo_data --dry-run
+..\.venv\Scripts\python -m scripts.seed_demo_data
+```
+
+The seed inserts a demo reviewer, project, requirement, context, refinement, generated
+story, criteria, quality score, warning, review, revision, and approved-story records. It
+uses fixed IDs and `ON CONFLICT DO NOTHING`, so it is safe to rerun and does not update or
+delete existing records. The demo reviewer has no password hash and cannot be used to log
+in. Add `--dry-run` to verify the inserts and roll them back.
 Requirements reference the existing `projects` and `app_users` rows. The refinement API
 returns the existing records and leaves their related refinement sessions, story candidates,
 acceptance criteria, and approved stories intact. Dataset imports are never automatically
@@ -182,6 +197,46 @@ returns an explicit 503 when the artifact is missing or cannot be loaded.
 No API keys are required by this service. The frontend should send the
 validated requirement from Component 1, its `requirement_id`, `project_id`,
 optional role, and context to `/api/v1/requirements/generate`.
+
+#### Three-model SER workflow
+
+The independent local model API is in `ml-engine/app` and runs on port 8005. Set
+`AI_ENGINE_URL=http://localhost:8005` in `backend/.env`; start that API before using the
+SER workflow. The authenticated Synapse gateway exposes the component endpoints at
+`/api/v1/story-refinement/ai/...`. In the web app, use **Story refinement → Requirements**,
+select a validated requirement, then choose **Generate User Stories** to open the
+multi-stage workflow.
+
+The workflow generates project context, lets the user edit and confirm a new context
+version, generates exactly three candidates, and generates Given/When/Then criteria for
+the selected candidate. Story regeneration does not call context generation. Criteria
+regeneration retains the selected story. Runs and versions append to the existing
+`refinement_sessions`, `generation_runs`, `project_context_documents`, `story_candidates`,
+`acceptance_criteria`, `context_retrievals`, and `assumption_warnings` tables; the
+integration adds no database migrations. Routes and model-availability caveats are
+documented in [`ml-engine/README.md`](ml-engine/README.md).
+
+Through the authenticated gateway, the workflow exposes:
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/v1/story-refinement/projects/{project_id}/ai/context-documents` | List this project's source documents (SER-generated context versions are excluded). |
+| `POST /api/v1/story-refinement/ai/generate-context` | Body: `requirement_id`, `project_id`, the stored `requirement`, and `project_documents`. Returns a new `session_id` and generated `context_id`. |
+| `POST /api/v1/story-refinement/ai/confirm-context` | Body: `requirement_id`, `project_id`, `session_id`, source `context_id`, and edited `confirmed_context`. Saves another context version. |
+| `POST /api/v1/story-refinement/ai/generate-user-stories` | Body: requirement/project/session/context IDs, requirement, confirmed context, and optional `previous_candidates`. Returns three distinct candidates. |
+| `POST /api/v1/story-refinement/ai/generate-acceptance-criteria` | Body: requirement/project/session/context IDs, selected `candidate_id`, requirement, confirmed context, and `selected_user_story`. |
+| `POST /api/v1/story-refinement/ai/save-acceptance-criteria-edits` | Same selection/context fields plus edited `acceptance_criteria`; stores a new manual version without overwriting model output. |
+
+Use the gateway paths above from the browser so sign-in and project-membership checks
+continue to apply. Model timeouts return 504, unavailable model service returns 503, and
+malformed model JSON returns 502. The component API has matching OpenAPI definitions at
+`http://localhost:8002/docs`.
+
+The model service must be able to load both adapters' configured base checkpoints; keep
+those base weights available locally or permit Hugging Face downloads. The T5 user-story
+checkpoint did load in local inference validation, but its observed output did not satisfy
+the strict JSON contract. The API correctly rejects that response with HTTP 502; do not
+interpret a loaded model or healthy backend as proof of successful story generation.
 
 ### Dataset preparation
 
