@@ -12,7 +12,7 @@ class Base(DeclarativeBase):
     """Base class for this service's tables."""
 
 
-engine = create_engine(get_settings().database_url, pool_pre_ping=True, connect_args={"connect_timeout": 2})
+engine = create_engine(get_settings().sqlalchemy_database_url, pool_pre_ping=True, connect_args={"connect_timeout": 2})
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 

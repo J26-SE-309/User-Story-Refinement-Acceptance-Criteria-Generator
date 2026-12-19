@@ -3,7 +3,20 @@
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import Uuid
 
@@ -23,9 +36,6 @@ class Project(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
     context_entries: Mapped[list["ProjectContextEntry"]] = relationship(
-        back_populates="project", cascade="all, delete-orphan"
-    )
-    requirements: Mapped[list["ValidatedRequirement"]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
     )
     existing_stories: Mapped[list["ExistingStory"]] = relationship(
@@ -54,35 +64,57 @@ class ProjectContextEntry(Base):
     project: Mapped[Project] = relationship(back_populates="context_entries")
 
 
-class ValidatedRequirement(Base):
-    __tablename__ = "validated_requirements"
-    __table_args__ = (Index("ix_requirement_project_status", "project_id", "validation_status"),)
+class AppUser(Base):
+    __tablename__ = "app_users"
 
-    id: Mapped[str] = mapped_column(String(200), primary_key=True)
-    project_id: Mapped[str | None] = mapped_column(
-        ForeignKey("refinement_projects.id", ondelete="SET NULL"), nullable=True
+    user_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    full_name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(320))
+    password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    role: Mapped[str] = mapped_column(String(40), default="developer")
+    created_at: Mapped[datetime] = mapped_column(DateTime(), server_default=func.now())
+
+
+class RequirementProject(Base):
+    __tablename__ = "projects"
+
+    project_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    project_name: Mapped[str] = mapped_column(String)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[UUID | None] = mapped_column(
+        ForeignKey("app_users.user_id"), nullable=True
     )
-    domain: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    text: Mapped[str] = mapped_column(Text)
-    context_text: Mapped[str | None] = mapped_column(Text, nullable=True)
-    validation_status: Mapped[str] = mapped_column(String(40), default="pending_review")
-    source_reference: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
-    project: Mapped[Project | None] = relationship(back_populates="requirements")
+    created_at: Mapped[datetime] = mapped_column(DateTime(), server_default=func.now())
+    requirements: Mapped[list["Requirement"]] = relationship(back_populates="project")
+
+
+class Requirement(Base):
+    __tablename__ = "requirements"
+    __table_args__ = (
+        CheckConstraint("priority IN ('low', 'medium', 'high', 'critical')", name="requirements_priority_check"),
+        CheckConstraint(
+            "validation_status IN ('draft', 'validated', 'rejected')",
+            name="requirements_validation_status_check",
+        ),
+    )
+
+    requirement_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4, server_default=func.gen_random_uuid()
+    )
+    project_id: Mapped[UUID] = mapped_column(
+        ForeignKey("projects.project_id"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String)
+    description: Mapped[str] = mapped_column(Text)
+    priority: Mapped[str] = mapped_column(String(40), default="medium", server_default="medium")
+    validation_status: Mapped[str] = mapped_column(String(40), default="draft", server_default="draft")
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("app_users.user_id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(), server_default=func.now(), onupdate=func.now()
+    )
+    project: Mapped[RequirementProject] = relationship(back_populates="requirements")
     refinement_runs: Mapped[list["RefinementRun"]] = relationship(back_populates="requirement")
-
-    @property
-    def requirement_id(self) -> str:
-        return self.id
-
-    @property
-    def validated_requirement(self) -> str:
-        return self.text
-
-    @property
-    def status(self) -> str:
-        return self.validation_status
 
 
 class ExistingStory(Base):
@@ -119,7 +151,9 @@ class RefinementRun(Base):
     __table_args__ = (Index("ix_refinement_run_requirement_created", "requirement_id", "created_at"),)
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    requirement_id: Mapped[str] = mapped_column(ForeignKey("validated_requirements.id", ondelete="RESTRICT"))
+    requirement_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("requirements.requirement_id", ondelete="RESTRICT")
+    )
     project_id: Mapped[str | None] = mapped_column(
         ForeignKey("refinement_projects.id", ondelete="SET NULL"), nullable=True
     )
@@ -129,7 +163,7 @@ class RefinementRun(Base):
     processing_time_ms: Mapped[int] = mapped_column(Integer, default=0)
     model_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    requirement: Mapped[ValidatedRequirement] = relationship(back_populates="refinement_runs")
+    requirement: Mapped[Requirement] = relationship(back_populates="refinement_runs")
     project: Mapped[Project | None] = relationship(back_populates="refinement_runs")
     context_references: Mapped[list["RefinementContextReference"]] = relationship(
         back_populates="run", cascade="all, delete-orphan"
@@ -220,8 +254,9 @@ class RefinementResult(Base):
     __tablename__ = "refinement_results"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    requirement_id: Mapped[str] = mapped_column(
-        ForeignKey("validated_requirements.id"),
+    requirement_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("requirements.requirement_id"),
         index=True,
     )
     user_story: Mapped[str] = mapped_column(Text)

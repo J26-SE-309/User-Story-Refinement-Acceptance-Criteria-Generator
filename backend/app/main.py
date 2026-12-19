@@ -10,7 +10,7 @@ from app import __version__, db
 from app.api import health
 from app.api.v1 import requirements, routes
 from app.config import get_settings
-from app.services.story_model import load_model
+from app.services.story_model import ModelUnavailableError, load_model
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +25,10 @@ def create_app() -> FastAPI:
             message = "Database connection unavailable."
             logger.warning(message)
         print(f"[startup] {message}", flush=True)
-        load_model()
+        try:
+            load_model()
+        except ModelUnavailableError as exc:
+            logger.warning("Fine-tuned story model unavailable; database APIs remain available: %s", exc)
         yield
 
     app = FastAPI(
@@ -41,6 +44,7 @@ def create_app() -> FastAPI:
     )
     app.include_router(health.router)
     app.include_router(requirements.router, prefix="/api/v1")
+    app.include_router(requirements.project_requirements_router, prefix="/api/v1")
     app.include_router(routes.router, prefix="/api/v1")
     return app
 

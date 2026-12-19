@@ -14,9 +14,9 @@ from app.models import (
     ProjectContextEntry,
     RefinementContextReference,
     RefinementRun,
+    Requirement,
     ReviewDecision,
     StoryCandidate,
-    ValidatedRequirement,
 )
 from app.schemas import (
     AcceptanceCriterion,
@@ -40,18 +40,11 @@ def persist_refinement(session: Session, request: RefinementRequest, result: Ref
                 project = Project(id=request.project_id, name=request.project_id)
                 session.add(project)
 
-        requirement = session.get(ValidatedRequirement, request.requirement_id)
+        requirement = session.get(Requirement, UUID(str(request.requirement_id)))
         if requirement is None:
-            requirement = ValidatedRequirement(
-                id=request.requirement_id,
-                project=project,
-                text=request.validated_requirement,
-            )
-            session.add(requirement)
-        else:
-            requirement.text = request.validated_requirement
-            if request.project_id and requirement.project_id is None:
-                requirement.project = project
+            raise LookupError(f"Requirement '{request.requirement_id}' does not exist.")
+        if requirement.validation_status != "validated":
+            raise LookupError(f"Requirement '{request.requirement_id}' is not validated.")
 
         run = RefinementRun(
             requirement=requirement,
@@ -104,24 +97,22 @@ def persist_refinement(session: Session, request: RefinementRequest, result: Ref
     return run
 
 
-def get_validated_requirement(session: Session, requirement_id: str) -> ValidatedRequirement | None:
+def get_validated_requirement(session: Session, requirement_id: UUID) -> Requirement | None:
     return session.scalar(
-        select(ValidatedRequirement).where(
-            ValidatedRequirement.id == requirement_id,
-            ValidatedRequirement.validation_status == "validated",
+        select(Requirement).where(
+            Requirement.requirement_id == requirement_id,
+            Requirement.validation_status == "validated",
         )
     )
 
 
 def list_validated_requirements(
-    session: Session, project_id: str | None = None
-) -> list[ValidatedRequirement]:
-    statement = select(ValidatedRequirement).where(
-        ValidatedRequirement.validation_status == "validated"
-    )
+    session: Session, project_id: UUID | None = None
+) -> list[Requirement]:
+    statement = select(Requirement).where(Requirement.validation_status == "validated")
     if project_id is not None:
-        statement = statement.where(ValidatedRequirement.project_id == project_id)
-    return list(session.scalars(statement.order_by(ValidatedRequirement.created_at, ValidatedRequirement.id)))
+        statement = statement.where(Requirement.project_id == project_id)
+    return list(session.scalars(statement.order_by(Requirement.created_at, Requirement.requirement_id)))
 
 
 def create_project(session: Session, request: ProjectCreate) -> Project:
@@ -313,21 +304,14 @@ def persist_engine_result(
         project = session.get(Project, project_id)
         if project is None:
             raise LookupError(f"Project '{project_id}' does not exist.")
-        requirement = session.get(ValidatedRequirement, requirement_id)
+        requirement = session.get(Requirement, UUID(requirement_id))
         if requirement is None:
-            requirement = ValidatedRequirement(
-                id=requirement_id,
-                project_id=project_id,
-                text=requirement_text,
-            )
-            session.add(requirement)
-            session.flush()
-        else:
-            requirement.text = requirement_text
-            requirement.project_id = project_id
+            raise LookupError(f"Requirement '{requirement_id}' does not exist.")
+        if requirement.validation_status != "validated":
+            raise LookupError(f"Requirement '{requirement_id}' is not validated.")
 
         run = RefinementRun(
-            requirement_id=requirement_id,
+            requirement_id=UUID(requirement_id),
             project_id=project_id,
             context_reference=context_reference,
             status=engine_result.status,

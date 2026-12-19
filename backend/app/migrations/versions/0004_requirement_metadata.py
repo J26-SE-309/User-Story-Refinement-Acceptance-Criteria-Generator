@@ -12,6 +12,8 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    if "validated_requirements" not in sa.inspect(op.get_bind()).get_table_names():
+        return
     op.add_column("validated_requirements", sa.Column("domain", sa.String(200), nullable=True))
     op.add_column("validated_requirements", sa.Column("context_text", sa.Text(), nullable=True))
     op.alter_column(
@@ -22,6 +24,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if "validated_requirements" not in sa.inspect(op.get_bind()).get_table_names():
+        return
     op.alter_column(
         "validated_requirements",
         "validation_status",

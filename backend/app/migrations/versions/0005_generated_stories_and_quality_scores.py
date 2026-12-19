@@ -16,6 +16,9 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    tables = set(sa.inspect(op.get_bind()).get_table_names())
+    if "validated_requirements" not in tables or "refinement_runs" not in tables:
+        return
     op.add_column("refinement_runs", sa.Column("input_requirement_snapshot", sa.Text(), nullable=True))
     op.add_column("refinement_runs", sa.Column("model_name", sa.String(150), nullable=True))
     op.add_column("refinement_runs", sa.Column("model_version", sa.String(150), nullable=True))
@@ -75,6 +78,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    tables = set(sa.inspect(op.get_bind()).get_table_names())
+    if "validated_requirements" not in tables or "refinement_runs" not in tables:
+        return
     op.drop_table("quality_scores")
     op.drop_table("generated_stories")
     op.drop_index("idx_refinement_runs_requirement", table_name="refinement_runs")

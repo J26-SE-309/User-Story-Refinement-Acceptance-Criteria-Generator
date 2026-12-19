@@ -1,3 +1,5 @@
+from uuid import UUID
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -18,15 +20,34 @@ def test_session_factory():
     models.Base.metadata.create_all(test_engine)
     test_session = sessionmaker(bind=test_engine, autoflush=False, expire_on_commit=False)
     with test_session() as session:
+        project_id = UUID("00000000-0000-0000-0000-000000000001")
+        session.add(models.RequirementProject(project_id=project_id, project_name="Test project"))
+        session.flush()
         session.add_all(
             [
-                models.ValidatedRequirement(
-                    id=requirement_id,
-                    text="A learner can book a tutor.",
+                models.Requirement(
+                    requirement_id=UUID(requirement_id),
+                    project_id=project_id,
+                    title="Book a tutor",
+                    description="A learner can book a tutor.",
                     validation_status="validated",
                 )
-                for requirement_id in ("REQ-1", "REQ-EDIT", "REQ-2", "REQ-3")
+                for requirement_id in (
+                    "00000000-0000-0000-0000-000000000011",
+                    "00000000-0000-0000-0000-000000000012",
+                    "00000000-0000-0000-0000-000000000013",
+                    "00000000-0000-0000-0000-000000000014",
+                )
             ]
+        )
+        session.add(
+            models.Requirement(
+                requirement_id=UUID("00000000-0000-0000-0000-000000000021"),
+                project_id=project_id,
+                title="Draft requirement",
+                description="A learner can update a draft requirement.",
+                validation_status="draft",
+            )
         )
         session.commit()
 

@@ -66,32 +66,32 @@ This component has its own PostgreSQL database and account. No other component c
 
 | Setting | Local value |
 |---|---|
-| Host and port | `localhost:5442` |
+| Host and port | `localhost:5432` |
 | Database | `synapse_db` |
 | User / password | `postgres` / `synapse-local` |
 
-The backend owns additive refinement-storage tables managed by Alembic. Apply them only after
-confirming the live `synapse_db` catalog is free of those table names:
+The backend uses the existing `synapse_db` schema. Requirements are stored in the existing
+`requirements` table (UUID `requirement_id` and `project_id`, title, description, priority,
+and `validation_status`); drafts can be edited and then validated or rejected. `validated`
+is the approved state. The historical Alembic chain detects this schema and skips its old
+parallel refinement-table migrations; it does not create, drop, or replace requirements or
+other existing tables.
 
 ```powershell
 cd backend
 ..\.venv\Scripts\alembic upgrade head
 ```
 
-The migration creates project context, validated requirement, existing-story, generation,
-candidate, evaluation, context-reference, and review-decision tables. It does not drop or
-alter existing tables or delete existing records. The migration intentionally stops if any
-target table already exists outside Alembic so an existing database cannot be duplicated or
-silently overwritten.
-
 The database settings are read from `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and
-`DB_PASSWORD`; copy `backend/.env.example` to `backend/.env` for direct backend runs.
+`DB_PASSWORD`; direct backend runs load the repository-root `.env` or `backend/.env`
+(`backend/.env` takes precedence). Copy `backend/.env.example` to `backend/.env` when
+you need a separate backend configuration.
 The default local Compose service uses `synapse_db` on `localhost:5442` and the API listens
 on `localhost:8002`. PostgreSQL data is persisted in the named `synapse-db-data` volume.
-The current schema reuses the component-owned refinement history
-tables: `refinement_runs` and its candidates preserve every generated result, while
-`validated_requirements` stores the selectable source records. Dataset imports are never
-approved automatically:
+Requirements reference the existing `projects` and `app_users` rows. The refinement API
+returns the existing records and leaves their related refinement sessions, story candidates,
+acceptance criteria, and approved stories intact. Dataset imports are never automatically
+validated:
 
 ```powershell
 cd backend
@@ -104,39 +104,47 @@ cd backend
 
 The default input is the workbook path shown above when run from `backend/`; use
 `--input` for another `.xlsx` or `.csv` file. The importer reads the
-`Requirements_500` worksheet and maps `requirement_id`, `project_id`, `domain`,
-`validated_requirement`, `context_text`, and `context_id`. Synthetic reference stories
-and acceptance criteria are not used as requirement text. `--dry-run` validates without
-writing. A normal run inserts new rows as `pending_review`, skips existing IDs, reports
-duplicates and invalid rows, and never downgrades or overwrites existing records.
+`Requirements_500` worksheet and uses `requirement_id`, `project_id`, `title`, and
+`validated_requirement`. Project IDs must be UUIDs for existing database projects.
+Non-UUID source requirement IDs are mapped deterministically to UUIDs because the existing
+table has no external-ID column. Synthetic reference stories and acceptance criteria are
+not used as requirement text. `--dry-run` validates without writing. A normal run inserts
+new draft rows, skips existing IDs, reports duplicates and invalid rows, and never
+downgrades or overwrites existing records.
 
-There is no unauthenticated approval endpoint. An authorized database administrator or
-controlled local reviewer can approve a row after review:
+The API creates requirements as drafts. Use the validation endpoint after review to move
+a draft to `validated` (approved) or `rejected`. The database enforces those status values:
 
 ```sql
-UPDATE validated_requirements
+UPDATE requirements
 SET validation_status = 'validated', updated_at = NOW()
-WHERE id = 'REQ-0001' AND validation_status = 'pending_review';
+WHERE requirement_id = '<requirement-uuid>' AND validation_status = 'draft';
 ```
 
-Only approved rows are returned by `GET /api/v1/requirements` and accepted by
-`POST /api/v1/refine`. Verify imported records in PostgreSQL with:
+`GET /api/v1/requirements` returns existing records and accepts optional `project_id` and
+`validation_status` filters. `GET /api/v1/projects/{project_id}/requirements` returns a
+project's records. The requirements-selection page uses these APIs through the gateway;
+it lists database projects for new requirements and displays the actual requirement
+statuses, titles, descriptions, and priorities. This schema does not store Component 1
+quality scores. Verify records in PostgreSQL with:
 
 ```sql
-SELECT id, project_id, domain, validation_status
-FROM validated_requirements
+SELECT requirement_id, project_id, title, priority, validation_status
+FROM requirements
 ORDER BY created_at DESC;
 ```
 
-The refinement endpoint accepts
-`{"requirement_id":"REQ-0001"}` and returns `404` for missing or unapproved records.
+Create a draft with `POST /api/v1/requirements`, update draft fields with `PATCH
+/api/v1/requirements/{requirement_id}`, and validate/reject it with `PATCH
+/api/v1/requirements/{requirement_id}/validation`. The refinement endpoint accepts a UUID
+`requirement_id` and returns `404` for missing or unvalidated records.
 For example:
 
 ```powershell
-curl http://localhost:8002/api/v1/requirements?project_id=PROJECT-1
+curl http://localhost:8002/api/v1/requirements
 curl -X POST http://localhost:8002/api/v1/refine `
   -H "Content-Type: application/json" `
-  -d '{"requirement_id":"REQ-0001"}'
+  -d '{"requirement_id":"<validated-requirement-uuid>"}'
 ```
 
 ### API contract

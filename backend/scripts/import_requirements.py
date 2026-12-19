@@ -1,7 +1,7 @@
-"""Import dataset requirements without approving them.
+"""Import dataset requirements as drafts without approving them.
 
 The workbook's synthetic reference outputs are intentionally not stored on
-ValidatedRequirement. They are training/evaluation data, not approval evidence.
+Requirement. They are training/evaluation data, not approval evidence.
 """
 
 from __future__ import annotations
@@ -12,13 +12,14 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db import SessionLocal
-from app.models import Project, ValidatedRequirement
+from app.models import Requirement, RequirementProject
 
 LOGGER = logging.getLogger(__name__)
 DEFAULT_INPUT = (
@@ -46,6 +47,13 @@ def _value(row: dict[str, Any], name: str) -> str | None:
         return None
     text = str(value).strip()
     return text if text and text.lower() not in {"nan", "none"} else None
+
+
+def _requirement_uuid(source_id: str, project_id: UUID) -> UUID:
+    try:
+        return UUID(source_id)
+    except ValueError:
+        return uuid5(NAMESPACE_URL, f"synapse-requirement:{project_id}:{source_id}")
 
 
 def _rows(path: Path) -> list[dict[str, Any]]:
@@ -76,48 +84,55 @@ def import_requirements(
     summary = ImportSummary()
     rows = _rows(path)
     with session_factory() as session:
-        existing_ids = set(session.scalars(select(ValidatedRequirement.id)))
+        existing_ids = set(session.scalars(select(Requirement.requirement_id)))
         seen_ids: set[str] = set()
-        project_ids = set(session.scalars(select(Project.id)))
+        project_ids = set(session.scalars(select(RequirementProject.project_id)))
 
         for row_number, row in enumerate(rows, start=2):
-            requirement_id = _value(row, "requirement_id")
+            source_id = _value(row, "requirement_id")
             text = _value(row, "validated_requirement") or _value(row, "requirement_text")
-            if not requirement_id:
+            if not source_id:
                 summary.invalid += 1
                 summary.reasons.append(f"row {row_number}: missing requirement_id")
                 continue
             if not text:
                 summary.invalid += 1
-                summary.reasons.append(f"{requirement_id}: missing validated_requirement")
+                summary.reasons.append(f"{source_id}: missing validated_requirement")
                 continue
-            if requirement_id in seen_ids:
+            if source_id in seen_ids:
                 summary.duplicates += 1
-                summary.reasons.append(f"{requirement_id}: duplicate in input")
+                summary.reasons.append(f"{source_id}: duplicate in input")
                 continue
-            seen_ids.add(requirement_id)
-            if requirement_id in existing_ids:
-                summary.skipped += 1
-                summary.reasons.append(f"{requirement_id}: already exists; status and text preserved")
+            seen_ids.add(source_id)
+
+            project_value = _value(row, "project_id")
+            try:
+                project_id = UUID(project_value) if project_value else None
+            except ValueError:
+                project_id = None
+            if project_id is None or project_id not in project_ids:
+                summary.invalid += 1
+                summary.reasons.append(f"{source_id}: project_id must reference an existing database project UUID")
                 continue
 
-            project_id = _value(row, "project_id")
-            if not dry_run and project_id and project_id not in project_ids:
-                session.add(Project(id=project_id, name=project_id))
-                project_ids.add(project_id)
+            requirement_id = _requirement_uuid(source_id, project_id)
+            if requirement_id in existing_ids:
+                summary.skipped += 1
+                summary.reasons.append(f"{source_id}: already exists; status and text preserved")
+                continue
 
             if not dry_run:
                 session.add(
-                    ValidatedRequirement(
-                        id=requirement_id,
+                    Requirement(
+                        requirement_id=requirement_id,
                         project_id=project_id,
-                        domain=_value(row, "domain"),
-                        text=text,
-                        context_text=_value(row, "context_text"),
-                        source_reference=_value(row, "context_id"),
-                        validation_status="pending_review",
+                        title=_value(row, "title") or source_id,
+                        description=text,
+                        priority="medium",
+                        validation_status="draft",
                     )
                 )
+            existing_ids.add(requirement_id)
             summary.imported += 1
 
         if not dry_run:
@@ -128,7 +143,7 @@ def import_requirements(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Import requirements as pending review.")
+    parser = argparse.ArgumentParser(description="Import requirements as drafts for human review.")
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT, help="Path to .xlsx or .csv input.")
     parser.add_argument("--dry-run", action="store_true", help="Validate and report without writing to the database.")
     args = parser.parse_args()
@@ -140,7 +155,7 @@ def main() -> None:
         summary = import_requirements(args.input, dry_run=args.dry_run)
     except SQLAlchemyError as exc:
         parser.exit(1, f"Database operation failed; no import was completed: {exc}\n")
-    mode = "Would import" if args.dry_run else "Imported"
+    mode = "Would import as drafts" if args.dry_run else "Imported as drafts"
     print(
         f"{mode}: {summary.imported}; skipped: {summary.skipped}; "
         f"duplicates: {summary.duplicates}; invalid: {summary.invalid}"

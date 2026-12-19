@@ -10,8 +10,8 @@ from pydantic import BaseModel, Field
 
 
 class RefinementRequest(BaseModel):
-    requirement_id: str = Field(min_length=1, max_length=200)
-    project_id: str | None = None
+    requirement_id: UUID
+    project_id: UUID | None = None
     validated_requirement: str | None = Field(default=None, min_length=1)
     context_reference: str | None = Field(default=None, description="Project-context package to retrieve from")
     project_context: str | None = Field(default=None, max_length=10_000)
@@ -23,13 +23,37 @@ class RefinementRequest(BaseModel):
     additional_constraints: str | None = Field(default=None, max_length=5_000)
 
 
-class ValidatedRequirementResponse(BaseModel):
-    requirement_id: str
-    project_id: str | None
-    domain: str | None
-    validated_requirement: str
-    context_text: str | None
+class RequirementCreate(BaseModel):
+    project_id: UUID
+    title: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    priority: Literal["low", "medium", "high", "critical"] = "medium"
+
+
+class RequirementUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1)
+    description: str | None = Field(default=None, min_length=1)
+    priority: Literal["low", "medium", "high", "critical"] | None = None
+
+
+class RequirementValidationUpdate(BaseModel):
+    validation_status: Literal["validated", "rejected"]
+
+
+class RequirementResponse(BaseModel):
+    requirement_id: UUID
+    project_id: UUID
+    title: str
+    description: str
+    priority: str
+    validation_status: Literal["draft", "validated", "rejected"]
     created_at: str
+    updated_at: str
+
+
+class RequirementProjectResponse(BaseModel):
+    project_id: UUID
+    project_name: str
 
 
 class ProjectCreate(BaseModel):
@@ -174,7 +198,7 @@ class CandidateResponse(BaseModel):
 
 
 class StoryRefinementGenerateResponse(BaseModel):
-    generation_id: int
+    generation_id: UUID
     requirement_id: str
     project_id: str
     status: Literal["completed", "review_required"]

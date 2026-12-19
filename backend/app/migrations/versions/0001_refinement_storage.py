@@ -18,6 +18,8 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     existing = set(sa.inspect(op.get_bind()).get_table_names())
+    if "requirements" in existing and "validated_requirements" not in existing:
+        return
     targets = {
         "refinement_projects",
         "project_context_entries",
@@ -195,6 +197,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    existing = set(sa.inspect(op.get_bind()).get_table_names())
+    if "requirements" in existing and "validated_requirements" not in existing:
+        return
     op.drop_index("ix_review_run_created", table_name="review_decisions")
     op.drop_table("review_decisions")
     op.drop_table("candidate_quality_evaluations")

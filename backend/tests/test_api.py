@@ -1,16 +1,25 @@
+from uuid import UUID
+
+REQ_1 = "00000000-0000-0000-0000-000000000011"
+REQ_EDIT = "00000000-0000-0000-0000-000000000012"
+REQ_2 = "00000000-0000-0000-0000-000000000013"
+REQ_3 = "00000000-0000-0000-0000-000000000014"
+PROJECT_ID = "00000000-0000-0000-0000-000000000001"
+
+
 def test_refine_returns_the_contract_shape(client):
     response = client.post(
-        "/api/v1/refine", json={"requirement_id": "REQ-1", "validated_requirement": "Students can book a tutor."}
+        "/api/v1/refine", json={"requirement_id": REQ_1, "validated_requirement": "Students can book a tutor."}
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["requirement_id"] == "REQ-1"
+    assert body["requirement_id"] == REQ_1
     assert body["acceptance_criteria"], "at least one acceptance criterion"
     assert {"invest", "completeness", "testability"} <= set(body["quality_scores"])
 
 
 def test_refine_rejects_an_empty_requirement(client):
-    response = client.post("/api/v1/refine", json={"requirement_id": "REQ-1", "validated_requirement": ""})
+    response = client.post("/api/v1/refine", json={"requirement_id": REQ_1, "validated_requirement": ""})
     assert response.status_code == 422
 
 
@@ -18,7 +27,7 @@ def test_requirements_generate_returns_structured_baseline(client):
     response = client.post(
         "/api/v1/requirements/generate",
         json={
-            "requirement_id": "REQ-BASELINE",
+            "requirement_id": REQ_1,
             "validated_requirement": "A learner can book a tutor.",
             "user_role": "learner",
         },
@@ -67,7 +76,7 @@ def test_status_endpoints_are_informative(client):
 def test_story_can_be_retrieved_and_edited_without_losing_original(client):
     generated = client.post(
         "/api/v1/refine",
-        json={"requirement_id": "REQ-EDIT", "validated_requirement": "A learner can book a tutor."},
+        json={"requirement_id": REQ_EDIT, "validated_requirement": "A learner can book a tutor."},
     ).json()
     story_id = generated["story_id"]
     edited = client.put(
@@ -95,22 +104,22 @@ def test_refine_persists_requirement_candidate_criteria_and_evaluation(client, t
     response = client.post(
         "/api/v1/refine",
         json={
-            "requirement_id": "REQ-2",
-            "project_id": "PROJ-1",
+            "requirement_id": REQ_2,
+            "project_id": PROJECT_ID,
             "validated_requirement": "A learner can book a tutor.",
             "context_reference": "context-42",
         },
     )
 
     assert response.status_code == 200
-    assert response.json()["refinement_id"] > 0
+    assert response.json()["refinement_id"]
 
-    from app.models import CandidateQualityEvaluation, RefinementRun, StoryCandidate, ValidatedRequirement
+    from app.models import CandidateQualityEvaluation, RefinementRun, Requirement, StoryCandidate
 
     with test_session_factory() as session:
-        run = session.get(RefinementRun, response.json()["refinement_id"])
+        run = session.get(RefinementRun, UUID(response.json()["refinement_id"]))
         assert run is not None
-        assert session.get(ValidatedRequirement, "REQ-2") is not None
+        assert session.get(Requirement, UUID(REQ_2)) is not None
         candidate = session.query(StoryCandidate).filter_by(run_id=run.id).one()
         assert candidate.acceptance_criteria
         assert session.query(CandidateQualityEvaluation).filter_by(candidate_id=candidate.id).one()
@@ -118,7 +127,7 @@ def test_refine_persists_requirement_candidate_criteria_and_evaluation(client, t
 
 def test_review_updates_run_status_and_persists_decision(client, test_session_factory):
     generation = client.post(
-        "/api/v1/refine", json={"requirement_id": "REQ-3", "validated_requirement": "A user can sign in."}
+        "/api/v1/refine", json={"requirement_id": REQ_3, "validated_requirement": "A user can sign in."}
     ).json()
 
     response = client.post(
@@ -130,7 +139,7 @@ def test_review_updates_run_status_and_persists_decision(client, test_session_fa
     from app.models import RefinementRun, ReviewDecision
 
     with test_session_factory() as session:
-        run = session.get(RefinementRun, generation["refinement_id"])
+        run = session.get(RefinementRun, UUID(generation["refinement_id"]))
         assert run.status == "approved"
         assert session.query(ReviewDecision).filter_by(run_id=run.id).one().reviewer == "reviewer@example.test"
 
@@ -218,7 +227,7 @@ def test_story_refinement_generate_persists_candidates_and_can_be_retrieved(clie
         "/api/v1/story-refinement/generate",
         json={
             "project_id": "PROJ-GEN",
-            "requirement_id": "REQ-GEN",
+            "requirement_id": REQ_1,
             "validated_requirement": "A learner can book a tutor.",
             "options": {"candidate_count": 1},
         },

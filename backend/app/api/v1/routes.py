@@ -390,7 +390,7 @@ def generate_story_refinement(
 
 @router.get("/story-refinement/{generation_id}", response_model=StoryRefinementGenerateResponse)
 def get_story_refinement(
-    generation_id: int,
+    generation_id: UUID,
     session: Annotated[Session, Depends(db.get_session)],
 ) -> StoryRefinementGenerateResponse:
     run = get_refinement(session, generation_id)
@@ -399,7 +399,7 @@ def get_story_refinement(
     candidates = [_candidate_response(item, item.id) for item in run.candidates]
     return StoryRefinementGenerateResponse(
         generation_id=run.id,
-        requirement_id=run.requirement_id,
+        requirement_id=str(run.requirement_id),
         project_id=run.project_id or "",
         status=run.status,
         candidates=candidates,
@@ -484,7 +484,8 @@ def generate_requirement(
     session: Annotated[Session, Depends(db.get_session)],
 ) -> RefinedStory:
     """Turn one validated requirement into a reviewable baseline story."""
-    result = generate_baseline(request)
+    generation_request = request.model_copy(update={"requirement_id": str(request.requirement_id)})
+    result = generate_baseline(generation_request)
     try:
         run = persist_refinement(session, request, result)
     except SQLAlchemyError as exc:
@@ -513,9 +514,10 @@ def refine(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Validated requirement not found.")
     request = request.model_copy(
         update={
-            "project_id": requirement.project_id,
-            "validated_requirement": requirement.text,
-            "project_context": requirement.context_text,
+            "requirement_id": str(requirement.requirement_id),
+            "project_id": None,
+            "validated_requirement": requirement.description,
+            "project_context": None,
         }
     )
     session.rollback()

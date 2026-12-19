@@ -1,50 +1,57 @@
-"""Insert ten validated sample requirements into the component database."""
+"""Insert draft sample requirements for an existing database project."""
 
-from app.db import SessionLocal, init_models
-from app.models import ValidatedRequirement
+import argparse
+from uuid import UUID
 
+from sqlalchemy import select
+
+from app.db import SessionLocal
+from app.models import Requirement, RequirementProject
 
 SAMPLE_REQUIREMENTS = [
-    ("REQ-SAMPLE-0001", "education", "A learner can search for available tutors."),
-    ("REQ-SAMPLE-0002", "education", "A learner can view a tutor's profile."),
-    ("REQ-SAMPLE-0003", "education", "A learner can book an available tutoring slot."),
-    ("REQ-SAMPLE-0004", "education", "A learner can cancel an upcoming tutoring session."),
-    ("REQ-SAMPLE-0005", "education", "A tutor can publish available teaching slots."),
-    ("REQ-SAMPLE-0006", "education", "A tutor can mark a booked session as completed."),
-    ("REQ-SAMPLE-0007", "payments", "A learner can pay for a confirmed tutoring session."),
-    ("REQ-SAMPLE-0008", "notifications", "A learner receives a reminder before a tutoring session."),
-    ("REQ-SAMPLE-0009", "reporting", "An administrator can view tutoring session metrics."),
-    ("REQ-SAMPLE-0010", "accessibility", "A learner can navigate the booking flow with a keyboard."),
+    ("Tutor search", "A learner can search for available tutors."),
+    ("Tutor profile", "A learner can view a tutor's profile."),
+    ("Book a session", "A learner can book an available tutoring slot."),
+    ("Cancel a session", "A learner can cancel an upcoming tutoring session."),
+    ("Tutor availability", "A tutor can publish available teaching slots."),
+    ("Complete a session", "A tutor can mark a booked session as completed."),
+    ("Pay for a session", "A learner can pay for a confirmed tutoring session."),
+    ("Session reminders", "A learner receives a reminder before a tutoring session."),
+    ("Session metrics", "An administrator can view tutoring session metrics."),
+    ("Accessible booking", "A learner can navigate the booking flow with a keyboard."),
 ]
 
 
-def seed_sample_requirements() -> int:
-    init_models()
-    inserted = 0
+def seed_sample_requirements(project_id: UUID) -> int:
     with SessionLocal() as session:
-        existing_ids = {
-            requirement_id
-            for requirement_id, in session.query(ValidatedRequirement.id).filter(
-                ValidatedRequirement.id.in_([item[0] for item in SAMPLE_REQUIREMENTS])
-            )
-        }
-        for requirement_id, domain, text in SAMPLE_REQUIREMENTS:
-            if requirement_id in existing_ids:
-                continue
-            session.add(
-                ValidatedRequirement(
-                    id=requirement_id,
-                    project_id="PROJECT-SAMPLE",
-                    domain=domain,
-                    text=text,
-                    context_text="Sample validated requirement for local development.",
-                    validation_status="validated",
+        if session.get(RequirementProject, project_id) is None:
+            raise ValueError(f"Database project '{project_id}' does not exist.")
+        existing_titles = set(
+            session.scalars(
+                select(Requirement.title).where(
+                    Requirement.project_id == project_id,
+                    Requirement.title.in_([title for title, _ in SAMPLE_REQUIREMENTS]),
                 )
             )
-            inserted += 1
+        )
+        for title, description in SAMPLE_REQUIREMENTS:
+            if title not in existing_titles:
+                session.add(
+                    Requirement(
+                        project_id=project_id,
+                        title=title,
+                        description=description,
+                        priority="medium",
+                        validation_status="draft",
+                    )
+                )
+        inserted = len(set(title for title, _ in SAMPLE_REQUIREMENTS) - existing_titles)
         session.commit()
-    return inserted
+        return inserted
 
 
 if __name__ == "__main__":
-    print(f"Inserted {seed_sample_requirements()} sample requirements.")
+    parser = argparse.ArgumentParser(description="Seed draft sample requirements into an existing project.")
+    parser.add_argument("--project-id", type=UUID, required=True, help="UUID of an existing database project.")
+    args = parser.parse_args()
+    print(f"Inserted {seed_sample_requirements(args.project_id)} draft sample requirements.")
