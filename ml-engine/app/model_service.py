@@ -132,6 +132,7 @@ class ModelService:
 
         adapter_config_path = path / "adapter_config.json"
         is_adapter = adapter_config_path.is_file()
+        base_model: str | None = None
         if is_adapter:
             adapter_config = json.loads(adapter_config_path.read_text(encoding="utf-8"))
             base_model = adapter_config.get("base_model_name_or_path")
@@ -139,11 +140,17 @@ class ModelService:
                 raise ModelUnavailableError(f"{adapter_config_path} does not name a base model.")
             base_path = self.settings.resolve_path(Path(base_model))
             model_source = str(base_path) if base_path.is_dir() else base_model
-            config = AutoConfig.from_pretrained(
-                str(model_source),
-                local_files_only=self.settings.model_local_files_only,
-                **self._cache_kwargs(),
-            )
+            try:
+                config = AutoConfig.from_pretrained(
+                    str(model_source),
+                    local_files_only=self.settings.model_local_files_only,
+                    **self._cache_kwargs(),
+                )
+            except OSError as exc:
+                raise ModelUnavailableError(
+                    f"Required base model '{base_model}' configuration is unavailable. "
+                    "Cache the base model or enable Hugging Face access."
+                ) from exc
         else:
             config_path = path / "config.json"
             if not config_path.is_file():
@@ -176,7 +183,15 @@ class ModelService:
         else:
             model_kwargs["local_files_only"] = True
 
-        base_model_instance = model_class.from_pretrained(str(model_source), **model_kwargs)
+        try:
+            base_model_instance = model_class.from_pretrained(str(model_source), **model_kwargs)
+        except OSError as exc:
+            if is_adapter:
+                raise ModelUnavailableError(
+                    f"Required base model '{base_model}' weights are unavailable. "
+                    "Cache the base model or enable Hugging Face access."
+                ) from exc
+            raise
         if is_adapter:
             model = PeftModel.from_pretrained(
                 base_model_instance,
