@@ -1,0 +1,4 @@
+-r requirements.txt
+datasets>=3.0
+pandas>=2.2
+trl>=0.24,<1
