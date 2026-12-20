@@ -18,10 +18,13 @@ class Settings(BaseSettings):
     )
 
     project_context_model_path: Path = ML_ENGINE_ROOT / "models" / "project_context_model"
+    project_context_base_model_path: Path | None = None
     user_story_model_path: Path = ML_ENGINE_ROOT / "models" / "flan_t5_user_story_model"
-    acceptance_criteria_model_path: Path = ML_ENGINE_ROOT / "models" / "acceptance-criteria-model"
+    acceptance_criteria_model_path: Path = Path("./models/acceptance-criteria-qwen")
+    acceptance_criteria_base_model_path: Path = Path(
+        "./models/base-models/Qwen2.5-3B-Instruct"
+    )
     model_device: Literal["auto", "cpu", "cuda"] = "auto"
-    model_local_files_only: bool = False
     model_cache_dir: Path | None = None
     max_input_tokens: int = Field(default=2048, ge=128, le=32768)
     max_context_tokens: int = Field(default=700, ge=64, le=4096)
@@ -44,6 +47,22 @@ class Settings(BaseSettings):
     @property
     def acceptance_criteria_path(self) -> Path:
         return self.resolve_path(self.acceptance_criteria_model_path)
+
+    @property
+    def project_context_base_path(self) -> Path | None:
+        return (
+            self.resolve_path(self.project_context_base_model_path)
+            if self.project_context_base_model_path
+            else None
+        )
+
+    @property
+    def acceptance_criteria_base_path(self) -> Path | None:
+        return (
+            self.resolve_path(self.acceptance_criteria_base_model_path)
+            if self.acceptance_criteria_base_model_path
+            else None
+        )
 
     @property
     def resolved_cache_dir(self) -> Path | None:

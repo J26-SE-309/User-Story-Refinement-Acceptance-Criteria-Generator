@@ -54,6 +54,13 @@ def create_app(model_service: ModelService | None = None) -> FastAPI:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return result
 
+    @app.post("/models/retry", response_model=HealthResponse)
+    def retry_models(response: Response) -> HealthResponse:
+        result = HealthResponse.model_validate(service.retry_local_models())
+        if result.status != "ok":
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return result
+
     @app.post("/ai/generate-context", response_model=GenerateContextResponse)
     def generate_context(request: GenerateContextRequest) -> GenerateContextResponse:
         return _run(lambda: service.generate_context(request))
@@ -79,13 +86,30 @@ def _run(operation: Callable[[], Result]) -> Result:
         return operation()
     except ModelUnavailableError as exc:
         logger.error("Model unavailable: %s", exc)
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "model_unavailable",
+                "model_name": getattr(exc, "model_name", None),
+                "message": str(exc),
+            },
+        ) from exc
     except InvalidModelOutputError as exc:
         logger.warning("Model returned invalid structured output: %s", exc)
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "code": "invalid_model_output",
+                "model_name": exc.model_name,
+                "message": str(exc),
+            },
+        ) from exc
     except ModelInferenceError as exc:
         logger.exception("Model inference failed.")
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail="Model inference failed.") from exc
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            detail={"code": "inference_failed", "message": str(exc)},
+        ) from exc
 
 
 app = create_app()

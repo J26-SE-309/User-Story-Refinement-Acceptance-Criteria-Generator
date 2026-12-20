@@ -49,14 +49,18 @@ The local inference API is in `ml-engine/app/` and loads these artifacts indepen
 
 - `models/project_context_model/`: PEFT/LoRA adapter for `Qwen/Qwen2.5-3B-Instruct` (`CAUSAL_LM`).
 - `models/flan_t5_user_story_model/`: complete encoder-decoder T5 checkpoint.
-- `models/acceptance-criteria-model/`: PEFT/LoRA adapter for `google/flan-t5-base` (`SEQ_2_SEQ_LM`).
+- `models/acceptance-criteria-qwen/`: PEFT/LoRA adapter for
+  `Qwen/Qwen2.5-3B-Instruct` (`CAUSAL_LM`). The archived
+  `models/acceptance-criteria-model/` FLAN-T5 adapter is retained and is not used by the
+  active generation route.
 
-The adapter directories contain their adapter weights and tokenizers, not the base-model
-weights. Unless those base models are already cached, the service needs Hugging Face Hub
-access on first startup. Set `MODEL_LOCAL_FILES_ONLY=true` to prohibit downloads; missing
-base weights are then reported by `/health` rather than replaced with another model.
-The adapters are applied to their configured base models by PEFT. Do not copy the
-fine-tuned user-story checkpoint over either adapter's base model.
+The adapter directories contain adapter weights, not the base-model weights. Acceptance
+criteria defaults to `ACCEPTANCE_CRITERIA_MODEL_PATH=./models/acceptance-criteria-qwen`
+and `ACCEPTANCE_CRITERIA_BASE_MODEL_PATH=./models/base-models/Qwen2.5-3B-Instruct`.
+The base model must match the name in the adapter config. Transformers and Hub loads are
+local-only; inference startup and retry never download weights. PEFT applies the adapter
+to the local base. Do not substitute the fine-tuned user-story checkpoint for either
+adapter base.
 
 Create and activate a virtual environment in PowerShell:
 
@@ -79,14 +83,18 @@ python -m uvicorn app.main:app --reload --port 8005
 ```
 
 Open `http://127.0.0.1:8005/docs` to exercise the API. `GET /health` reports each model's
-load state and returns HTTP 503 while any model is unavailable. The generation routes are:
+local path, architecture, adapter/base availability, loading/readiness state, and any
+diagnostic error. Acceptance-criteria readiness is set only after the Qwen base and LoRA
+adapter load and a real structured inference smoke test succeeds. It returns HTTP 503
+while any model is unavailable. `POST /models/retry` retries failed local loads only; it
+cannot download checkpoints. The generation routes are:
 
 - `POST /ai/generate-context`: `requirement_id`, `requirement`, and `project_documents`
   (each document has `content` and optional title/reference fields).
 - `POST /ai/generate-user-stories`: `requirement_id`, `requirement`, `confirmed_context`,
   and optional `previous_candidates`; a valid response must contain three distinct stories.
 - `POST /ai/generate-acceptance-criteria`: requirement and candidate IDs, original
-  requirement, confirmed context, and the selected user story.
+  requirement, confirmed context, optional domain, and the selected user story.
 
 Example request bodies:
 
@@ -119,9 +127,35 @@ Example request bodies:
 }
 ```
 
-Model responses are parsed as JSON and validated against Pydantic response schemas.
-Malformed or empty output is returned as an explicit error; no placeholder model responses
-are used. Use a host with enough memory for all three models and the adapter base models.
+Each model uses its own prompt and output parser. Context output must include all five
+context fields; story output must include three distinct standard-format stories; and
+criteria output must include the five required categories with Given/When/Then values and
+relevance to the selected story. The API accepts either five category objects containing
+criteria arrays or a flat criteria list; it rejects missing categories, empty Given/When/Then
+fields, malformed JSON, and unrelated outputs instead of inventing missing criteria.
+No placeholder responses or model substitutions are used. Use a host with enough memory
+for the locally available model and adapter base checkpoints.
+
+### Training the acceptance-criteria adapter
+
+`scripts/train_acceptance_criteria_qwen.py` fine-tunes the local Qwen base with LoRA using
+Transformers, PEFT, TRL, and the supplied CSV/XLSX dataset. Install the training extras
+with `python -m pip install -r requirements-training.txt`, then run:
+
+```powershell
+python scripts\train_acceptance_criteria_qwen.py --dataset D:\path\to\acceptance-criteria.xlsx
+```
+
+The script expects ID, Domain, Validated Requirement, User Story, and AC 1 through AC 5
+category columns. Each source AC value must provide explicit, non-empty Given/When/Then
+fields; it will fail on incomplete rows instead of fabricating training targets. If the
+dataset has a confirmed project context column, it is included; otherwise the training
+prompt states that context was not supplied. The default output is
+`models/acceptance-criteria-qwen`. To protect existing adapter weights, training refuses
+to write to an output directory that already exists. Move/archive that directory first
+or pass a new `--output-dir`; do not overwrite the archived FLAN-T5 adapter. For a
+memory-constrained Colab GPU, `--qlora` enables 4-bit training and requires
+`bitsandbytes` in that runtime.
 
 ### Synapse backend and web workflow
 
@@ -139,17 +173,24 @@ The component workflow endpoints are:
 - `POST /api/v1/story-refinement/ai/confirm-context`
 - `POST /api/v1/story-refinement/ai/generate-user-stories`
 - `POST /api/v1/story-refinement/ai/generate-acceptance-criteria`
+- `POST /api/v1/story-refinement/ai/regenerate-acceptance-criteria`
 - `POST /api/v1/story-refinement/ai/save-acceptance-criteria-edits`
+- `POST /api/v1/story-refinement/ai/approve-acceptance-criteria`
 
 Each generation run, candidate set, context version, and criteria version is appended to the
 existing PostgreSQL workflow tables. Story regeneration calls only the story model and uses
 the current confirmed context. Criteria regeneration calls only the criteria model and
-keeps the submitted selected story unchanged. Manual criteria edits are saved as a separate
-version. No database migration or model-weight changes are required.
+uses the persisted selected-candidate story after verifying the submitted selection.
+Manual criteria edits are saved as a separate version. Generation runs record the model
+identifier and SHA-256 adapter version. No database migration or model-weight changes are required.
 
-Model availability is distinct from API wiring: the two PEFT adapters require their named
-base weights to be locally cached or downloadable, and health remains degraded if a model
-cannot load. During local validation the complete T5 user-story checkpoint loaded, but its
-observed inference output did not meet the strict three-story JSON contract; generation is
-rejected with an explicit error instead of returning synthesized candidates. Do not treat
-successful API startup or a loaded model as proof that generated output is valid.
+Model availability is distinct from API wiring: both Qwen PEFT adapters require their
+named base weights to be locally present, and health remains degraded if a model cannot load
+or the acceptance-criteria inference smoke test fails.
+The component exposes `GET /api/v1/story-refinement/ai/model-status` and
+`POST /api/v1/story-refinement/ai/model-status/retry`; the latter asks the model service to
+retry local loading only. During local validation the complete T5 user-story checkpoint
+loaded, but its observed inference output did not meet the strict three-story contract;
+generation is rejected with a structured error instead of returning synthesized
+candidates. Do not treat successful API startup or a loaded model as proof that generated
+output is valid.

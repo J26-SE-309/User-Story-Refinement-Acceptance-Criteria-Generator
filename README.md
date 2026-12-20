@@ -220,10 +220,13 @@ Through the authenticated gateway, the workflow exposes:
 
 | Method and path | Purpose |
 |---|---|
+| `GET /api/v1/story-refinement/ai/model-status` | Check whether the inference API is reachable and which generation models are loaded. This check does not download model weights. |
+| `GET /api/v1/story-refinement/ai/requirements/{requirement_id}/history?project_id=...` | Return saved sessions, context versions, model runs, candidate versions, criteria, and assumption warnings for a validated requirement. |
 | `GET /api/v1/story-refinement/projects/{project_id}/ai/context-documents` | List this project's source documents (SER-generated context versions are excluded). |
 | `POST /api/v1/story-refinement/ai/generate-context` | Body: `requirement_id`, `project_id`, the stored `requirement`, and `project_documents`. Returns a new `session_id` and generated `context_id`. |
 | `POST /api/v1/story-refinement/ai/confirm-context` | Body: `requirement_id`, `project_id`, `session_id`, source `context_id`, and edited `confirmed_context`. Saves another context version. |
 | `POST /api/v1/story-refinement/ai/generate-user-stories` | Body: requirement/project/session/context IDs, requirement, confirmed context, and optional `previous_candidates`. Returns three distinct candidates. |
+| `POST /api/v1/story-refinement/ai/select-story` | Save the selected candidate and any edit as a separate version before criteria generation. |
 | `POST /api/v1/story-refinement/ai/generate-acceptance-criteria` | Body: requirement/project/session/context IDs, selected `candidate_id`, requirement, confirmed context, and `selected_user_story`. |
 | `POST /api/v1/story-refinement/ai/save-acceptance-criteria-edits` | Same selection/context fields plus edited `acceptance_criteria`; stores a new manual version without overwriting model output. |
 
@@ -231,6 +234,14 @@ Use the gateway paths above from the browser so sign-in and project-membership c
 continue to apply. Model timeouts return 504, unavailable model service returns 503, and
 malformed model JSON returns 502. The component API has matching OpenAPI definitions at
 `http://localhost:8002/docs`.
+
+The workflow displays inference readiness before generation. If the model API cannot be
+reached, check `AI_ENGINE_URL` in `backend/.env`, start the FastAPI model service from
+`ml-engine` with `python -m uvicorn app.main:app --host 127.0.0.1 --port 8005`, and verify
+`http://localhost:8005/health`. Start it only after the configured model files and base
+checkpoints are available locally if downloads are not wanted. A reachable service can
+still be degraded when model files or their base checkpoints are unavailable; the status
+endpoint reports each model independently and never substitutes mock output.
 
 The model service must be able to load both adapters' configured base checkpoints; keep
 those base weights available locally or permit Hugging Face downloads. The T5 user-story

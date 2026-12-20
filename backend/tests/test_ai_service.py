@@ -10,7 +10,7 @@ from app.ai_schemas import (
     PreviousCandidate,
 )
 from app.services import ai_service
-from app.services.ai_service import AIModelOutputError
+from app.services.ai_service import AIEngineUnavailableError, AIModelOutputError
 
 REQ = UUID("00000000-0000-0000-0000-000000000011")
 PROJECT = UUID("00000000-0000-0000-0000-000000000001")
@@ -47,6 +47,10 @@ class StubClient:
     def post(self, url, json):
         self.url = url
         type(self).payload = json
+        type(self).url = url
+        return StubResponse(type(self).response_body, type(self).response_status)
+
+    def get(self, url):
         type(self).url = url
         return StubResponse(type(self).response_body, type(self).response_status)
 
@@ -143,6 +147,7 @@ def test_acceptance_request_preserves_selected_story_and_excludes_internal_ids()
     StubClient.response_body = {
         "requirement_id": str(REQ),
         "candidate_id": str(CANDIDATE),
+        "model_version": "sha256:test-adapter",
         "acceptance_criteria": [
             {
                 "criteria_id": "AC1",
@@ -204,3 +209,199 @@ def test_model_inference_failure_remains_distinct_from_invalid_json():
                 requirement="A learner can book a tutor.",
             )
         )
+
+
+def test_model_status_reports_each_loaded_model():
+    StubClient.response_body = {
+        "status": "degraded",
+        "models": {
+            "project_context": {"loaded": True},
+            "user_stories": {"loaded": False},
+            "acceptance_criteria": {"loaded": True},
+        },
+    }
+    StubClient.response_status = 503
+
+    result = ai_service.get_model_status()
+
+    assert result.status == "degraded"
+    assert result.models.model_dump() == {
+        "project_context": True,
+        "user_stories": False,
+        "acceptance_criteria": True,
+    }
+    assert result.message and "not ready" in result.message
+    assert StubClient.url == "http://localhost:8005/health"
+
+
+def test_model_status_preserves_detailed_local_model_diagnostics():
+    StubClient.response_body = {
+        "status": "degraded",
+        "models": {
+            "project_context_model": {
+                "model_name": "project_context_model",
+                "model_path": "D:/models/project_context_model",
+                "architecture": "Qwen2ForCausalLM",
+                "checkpoint_available": False,
+                "loading": False,
+                "loaded": False,
+                "ready": False,
+                "error": "Qwen base checkpoint is not cached.",
+            },
+            "flan_t5_user_story_model": {
+                "model_name": "flan_t5_user_story_model",
+                "model_path": "D:/models/flan_t5_user_story_model",
+                "architecture": "T5ForConditionalGeneration",
+                "checkpoint_available": True,
+                "loading": False,
+                "loaded": True,
+                "ready": True,
+                "device": "cpu",
+            },
+            "acceptance-criteria-qwen": {
+                "model_name": "acceptance-criteria-qwen",
+                "model_path": "D:/models/acceptance-criteria-qwen",
+                "adapter_directory": "D:/models/acceptance-criteria-qwen",
+                "base_model": "Qwen/Qwen2.5-3B-Instruct",
+                "base_model_path": "D:/models/Qwen2.5-3B-Instruct",
+                "architecture": "Qwen2ForCausalLM",
+                "adapter_available": True,
+                "base_checkpoint_available": True,
+                "checkpoint_available": False,
+                "loading": False,
+                "loaded": False,
+                "ready": False,
+                "error": "FLAN-T5 base checkpoint is not cached.",
+            },
+        },
+    }
+    StubClient.response_status = 503
+
+    result = ai_service.get_model_status()
+
+    assert result.models.project_context is False
+    assert result.models.user_stories is True
+    story_detail = result.model_details["flan_t5_user_story_model"]
+    assert story_detail.architecture == "T5ForConditionalGeneration"
+    assert story_detail.model_path == "D:/models/flan_t5_user_story_model"
+    assert result.model_details["project_context_model"].error == "Qwen base checkpoint is not cached."
+
+
+def test_retry_requests_local_model_loading_endpoint():
+    StubClient.response_body = {
+        "status": "degraded",
+        "models": {
+            "project_context_model": {"loaded": False, "error": "Base missing"},
+            "flan_t5_user_story_model": {"loaded": True},
+            "acceptance-criteria-qwen": {"loaded": False, "error": "Base missing"},
+        },
+    }
+    StubClient.response_status = 503
+
+    result = ai_service.retry_model_loading()
+
+    assert result.status == "degraded"
+    assert StubClient.url == "http://localhost:8005/models/retry"
+    assert StubClient.payload == {}
+
+
+def test_model_status_is_ready_only_when_all_models_are_loaded():
+    StubClient.response_body = {
+        "status": "ok",
+        "models": {name: {"loaded": True} for name in ai_service.MODEL_NAMES},
+    }
+
+    result = ai_service.get_model_status()
+
+    assert result.status == "ready"
+    assert result.message is None
+    assert all(result.models.model_dump().values())
+
+
+def test_model_status_explains_when_service_cannot_be_reached(monkeypatch):
+    def fail_health_check(self, url):
+        raise ai_service.httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(StubClient, "get", fail_health_check)
+
+    result = ai_service.get_model_status()
+
+    assert result.status == "unreachable"
+    assert result.models.model_dump() == {
+        "project_context": False,
+        "user_stories": False,
+        "acceptance_criteria": False,
+    }
+    assert "http://localhost:8005" in (result.message or "")
+
+
+def test_generation_connection_error_names_the_configured_service(monkeypatch):
+    def fail_generation(self, url, json):
+        raise ai_service.httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(StubClient, "post", fail_generation)
+
+    with pytest.raises(AIEngineUnavailableError) as error:
+        ai_service.generate_context(
+            GenerateContextRequest(
+                requirement_id=REQ,
+                project_id=PROJECT,
+                requirement="A learner can book a tutor.",
+            )
+        )
+
+    assert "http://localhost:8005" in str(error.value)
+
+
+def test_ai_workflow_api_exposes_model_status(client, monkeypatch):
+    status = ai_service.AIEngineStatusResponse(
+        status="unreachable",
+        models=ai_service.AIModelAvailability(
+            project_context=False,
+            user_stories=False,
+            acceptance_criteria=False,
+        ),
+        message="The AI model service could not be reached.",
+    )
+    monkeypatch.setattr("app.api.v1.ai_workflow.get_model_status", lambda: status)
+
+    response = client.get("/api/v1/ai/model-status")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "unreachable",
+        "models": {
+            "project_context": False,
+            "user_stories": False,
+            "acceptance_criteria": False,
+        },
+        "model_details": {},
+        "message": "The AI model service could not be reached.",
+    }
+
+
+def test_ai_workflow_api_exposes_local_model_retry(client, monkeypatch):
+    status = ai_service.AIEngineStatusResponse(
+        status="degraded",
+        models=ai_service.AIModelAvailability(
+            project_context=False,
+            user_stories=True,
+            acceptance_criteria=False,
+        ),
+        model_details={
+            "flan_t5_user_story_model": ai_service.AIModelReadiness(
+                model_name="flan_t5_user_story_model",
+                ready=True,
+                loaded=True,
+                checkpoint_available=True,
+            )
+        },
+        message="Two model checkpoints are unavailable.",
+    )
+    monkeypatch.setattr("app.api.v1.ai_workflow.retry_model_loading", lambda: status)
+
+    response = client.post("/api/v1/ai/model-status/retry")
+
+    assert response.status_code == 200
+    assert response.json()["models"]["user_stories"] is True
+    assert response.json()["model_details"]["flan_t5_user_story_model"]["ready"] is True

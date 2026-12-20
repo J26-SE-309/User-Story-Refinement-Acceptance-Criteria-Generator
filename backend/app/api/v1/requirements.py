@@ -37,7 +37,13 @@ def _requirement_response(item: Requirement) -> RequirementResponse:
 def list_requirement_projects(
     session: Annotated[Session, Depends(get_session)],
 ) -> list[RequirementProjectResponse]:
-    projects = session.scalars(select(RequirementProject).order_by(RequirementProject.project_name)).all()
+    try:
+        projects = session.scalars(select(RequirementProject).order_by(RequirementProject.project_name)).all()
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "The story-refinement database is unavailable. Check the backend database connection settings.",
+        ) from exc
     return [
         RequirementProjectResponse(project_id=project.project_id, project_name=project.project_name)
         for project in projects
@@ -57,7 +63,13 @@ def list_requirements(
         if validation_status not in {"draft", "validated", "rejected"}:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Invalid requirement validation status.")
         query = query.where(Requirement.validation_status == validation_status)
-    rows = session.scalars(query.order_by(Requirement.created_at.desc(), Requirement.requirement_id)).all()
+    try:
+        rows = session.scalars(query.order_by(Requirement.created_at.desc(), Requirement.requirement_id)).all()
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "The story-refinement database is unavailable. Check the backend database connection settings.",
+        ) from exc
     return [_requirement_response(item) for item in rows]
 
 
